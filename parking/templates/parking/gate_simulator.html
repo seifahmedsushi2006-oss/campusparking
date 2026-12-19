@@ -1,0 +1,17 @@
+{% extends "parking/base.html" %}
+{% block content %}
+<p class="eyebrow">Gate operations</p>
+<h1>Gate simulator</h1>
+<p>Use a new event ID for each movement. Reuse an ID to replay its original decision.</p>
+<section>
+<form method="post">{% csrf_token %}
+<label>Zone<select name="zone">{% for z in zones %}<option value="{{ z.pk }}">{{ z }} · {{ z.available }} free</option>{% endfor %}</select></label>
+<label>Plate<input name="plate" required></label>
+<label>Controller key<input type="password" name="key" required autocomplete="off"></label>
+<label class="grow">Event ID<input name="event_id" value="{{ event_id }}" maxlength="64" required></label>
+<button name="direction" value="Entry">Entry →</button><button class="light" name="direction" value="Exit">Exit →</button>
+</form></section>
+<section><h2>Recent gate events</h2>
+{% for e in events %}<div class="row"><small>{{ e.created|date:"d M H:i:s" }}</small><strong>{{ e.direction }} · {{ e.plate }}</strong>{{ e.zone }}<span class="status">{{ e.decision }}</span>{{ e.reason }}<small>{{ e.event_id }}</small></div>
+{% empty %}No movements recorded.{% endfor %}</section>
+{% endblock %}

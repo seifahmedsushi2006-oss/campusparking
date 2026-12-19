@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CampusParking · Cairo University</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f2;color:#142d37;font:15px/1.55 "Segoe UI",sans-serif}
+header{background:#142d37;color:white}
+nav,main{width:min(1120px,92%);margin:auto}
+nav,.row,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{padding:16px 0}
+a{color:inherit;text-decoration:none}
+a:hover{text-decoration:underline}
+.brand{font-size:21px;letter-spacing:-.7px;font-weight:750;margin-right:auto}
+.brand b{display:inline-block;text-align:center;width:34px;background:#d8f789;border-radius:9px;color:#142d37;margin-right:8px}
+main{padding:38px 0 80px}
+h1,h2,p{margin:0 0 14px}
+h1{font-size:clamp(30px,4vw,44px);letter-spacing:-1.5px;line-height:1.15}
+h2{font-size:20px;letter-spacing:-.5px}
+small,label{font-weight:600;color:#526862;font-size:13px}
+.eyebrow{letter-spacing:2px;text-transform:uppercase;color:#146759;font-weight:bold;font-size:12px}
+section{background:white;border:1px solid #dde5df;padding:22px;border-radius:16px;margin:18px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px}
+.grid section{margin:0}
+.row{border-top:1px solid #dde5df;padding:14px 0;overflow-wrap:anywhere}
+.row:last-child{padding-bottom:0}
+.grow{flex:1 1 170px}
+input,select,button,.btn{font:inherit;border:1px solid #c6d3cf;border-radius:8px;padding:10px 13px;background:white;color:#142d37;max-width:100%;min-width:0}
+button,.btn{cursor:pointer;border:0;background:#146759;color:white;font-weight:600}
+button:hover,.btn:hover{filter:brightness(1.12)}
+.light{background:#edf2ee;color:#142d37}
+.status,.notice{padding:5px 11px;background:#e5f4ec;color:#155548;border-radius:7px;font-size:14px;font-weight:600}
+.notice{padding:14px;margin-bottom:18px;border-left:4px solid #146759}
+.error,.errorlist,.reject{color:#993e27;background:#fff0e9}
+meter{width:100%;height:16px;accent-color:#146759}
+.num{font-size:36px;font-weight:700;letter-spacing:-1px}
+.login{display:grid;grid-template-columns:1.1fr 1fr;max-width:940px;margin:5vh auto;overflow:hidden;border-radius:24px;background:white;box-shadow:0 18px 55px #112d3610}
+.login>div{padding:clamp(25px,5vw,58px)}
+.hero{background:#142d37;color:white}
+.hero .eyebrow{color:#d8f789}
+.login form,.login label,.login input,.login button,label input:not([type=checkbox]),label select{display:block;width:100%}
+.login input,label input,label select{margin-top:5px}
+.login button{margin-top:22px}
+@media(max-width:720px){.login{grid-template-columns:1fr;margin:0}.hero svg{display:none}nav .brand{width:100%}main{padding-top:22px}}
+</style>
+</head>
+<body>
+<header><nav>
+<a class="brand" href="/"><b>P</b>CampusParking</a>
+{% if user.is_authenticated %}
+<a href="/">Dashboard</a>
+{% if user.role == "admin" or user.role == "security" %}<a href="{% url 'gate' %}">Gate simulator</a>{% endif %}
+<span>{{ user.username }}</span>
+<form action="{% url 'logout' %}" method="post">{% csrf_token %}<button class="light">Sign out</button></form>
+{% else %}Cairo University{% endif %}
+</nav></header>
+<main>
+{% for message in messages %}<div role="status" class="notice {{ message.tags }}">{{ message }}</div>{% endfor %}
+{% block content %}{% endblock %}
+</main>
+</body></html>

@@ -1,0 +1,129 @@
+{% extends "parking/base.html" %}
+{% block content %}
+<p class="eyebrow">Cairo University · {{ user.get_role_display }}</p>
+<h1>Parking overview</h1>
+<p>Availability comes from recorded stays. Permits do not reserve spaces.</p>
+<div class="grid">
+{% for z in zones %}
+<section>
+<h2>{{ z }} <span class="status">{% if z.is_open %}Open{% else %}Closed{% endif %}</span></h2>
+<span class="num">{{ z.available }}</span> free of {{ z.capacity }} · {{ z.occupied }} occupied
+<meter min="0" max="{{ z.capacity|default:1 }}" value="{{ z.occupied }}"></meter>
+{% if user.role == "admin" %}
+<div class="row"><form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="change_zone"><input type="hidden" name="id" value="{{ z.pk }}">
+<label>Capacity <input type="number" name="capacity" min="{{ z.occupied }}" value="{{ z.capacity }}" required></label>
+<label><input type="checkbox" name="open" {% if z.is_open %}checked{% endif %}> Open</label><button>Save zone</button></form></div>
+<details><summary>Reconcile with active stays</summary>
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="correct"><input type="hidden" name="id" value="{{ z.pk }}"><input name="reason" placeholder="Reason" required><button>Reconcile</button></form></details>
+{% endif %}
+</section>
+{% endfor %}
+</div>
+
+{% if user.role == "student" or user.role == "staff" or user.role == "admin" %}
+<section><h2>Vehicles</h2>
+{% if user.role != "admin" %}
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="register"><input name="plate" aria-label="Plate" placeholder="License plate" required><button>Register vehicle</button></form>
+<p><small>Up to two current vehicles. Verification is required before applying.</small></p>
+{% endif %}
+{% for item in vehicles %}
+<div class="row"><strong>{{ item.plate }}</strong>{{ item.owner }} <span class="status">{{ item.status }}</span>{{ item.reason }}
+{% if item.status == "Pending Verification" %}{% if user.role == "admin" %}<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="review"><input type="hidden" name="id" value="{{ item.pk }}">
+  <input type="hidden" name="kind" value="vehicle">
+  <button name="decision" value="approve">Approve</button>
+  <input name="reason" maxlength="200" placeholder="Reason if rejecting" aria-label="Rejection reason">
+  <button class="reject" name="decision" value="reject">Reject</button>
+</form>{% endif %}{% endif %}
+{% if user.role != "admin" and item.status != "Archived" %}
+{% if item.status == "Verified" %}
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="apply"><input type="hidden" name="id" value="{{ item.pk }}"><select name="zone" aria-label="Zone">{% for z in zones %}<option value="{{ z.pk }}">{{ z }}</option>{% endfor %}</select><button>Apply for permit</button></form>
+{% endif %}
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="archive"><input type="hidden" name="id" value="{{ item.pk }}"><button class="light">Archive</button></form>
+{% endif %}</div>
+{% empty %}No vehicles registered.{% endfor %}
+</section>
+<section><h2>Permits</h2>
+{% for item in permits %}
+<div class="row"><strong>{{ item.vehicle.plate }}</strong>{{ item.vehicle.owner }} · {{ item.zone }}
+<span class="status">{{ item.status }}</span>{{ item.reason }}
+{% if item.ends %}{{ item.starts }} – {{ item.ends }}{% endif %}
+{% if item.status == "Pending" %}{% if user.role == "admin" %}<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="review"><input type="hidden" name="id" value="{{ item.pk }}">
+  <input type="hidden" name="kind" value="permit">
+  <button name="decision" value="approve">Approve</button>
+  <input name="reason" maxlength="200" placeholder="Reason if rejecting" aria-label="Rejection reason">
+  <button class="reject" name="decision" value="reject">Reject</button>
+</form>{% endif %}{% endif %}</div>
+{% empty %}No permit applications.{% endfor %}</section>
+{% endif %}
+
+{% if user.role == "staff" or user.role == "admin" %}
+<section><h2>Visitor passes</h2>
+{% if user.role == "staff" %}
+<p>Single entry · up to 12 hours · Cairo time</p>
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="visitor"><input name="plate" aria-label="Plate" placeholder="License plate" required><select name="zone" aria-label="Zone">{% for z in zones %}<option value="{{ z.pk }}">{{ z }}</option>{% endfor %}</select>
+<label>Starts<input type="datetime-local" name="starts" required></label>
+<label>Ends<input type="datetime-local" name="ends" required></label>
+<button>Sponsor visitor</button></form>
+{% endif %}
+{% for item in visits %}
+<div class="row"><strong>{{ item.plate }}</strong>{{ item.sponsor }} · {{ item.zone }}
+{{ item.starts }} – {{ item.ends }} <span class="status">{{ item.status }}</span>{{ item.reason }}
+{% if item.status == "Pending" %}{% if user.role == "admin" %}<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="review"><input type="hidden" name="id" value="{{ item.pk }}">
+  <input type="hidden" name="kind" value="visit">
+  <button name="decision" value="approve">Approve</button>
+  <input name="reason" maxlength="200" placeholder="Reason if rejecting" aria-label="Rejection reason">
+  <button class="reject" name="decision" value="reject">Reject</button>
+</form>{% endif %}{% endif %}</div>
+{% empty %}No visits recorded.{% endfor %}</section>
+{% endif %}
+
+{% if user.role == "admin" %}
+<section><h2>Fine catalog</h2>
+{% for c in categories %}<div class="row">
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="catalog"><input type="hidden" name="id" value="{{ c.pk }}"><strong>{{ c.code }}</strong>
+<label>EGP<input type="number" step=".01" min="0" name="amount" value="{{ c.amount }}" required></label>
+<label><input type="checkbox" name="active" {% if c.active %}checked{% endif %}> Active</label>
+<button>Update</button></form></div>{% endfor %}</section>
+{% endif %}
+
+{% if user.role != "security" %}
+<section><h2>Violations</h2>
+{% if user.role == "officer" %}
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="report"><input name="plate" aria-label="Plate" placeholder="License plate" required>
+<select name="category" aria-label="Category" required>{% for c in categories %}<option value="{{ c.pk }}">{{ c.code }}</option>{% endfor %}</select>
+<button>Report violation</button></form>
+{% endif %}
+{% for c in cases %}<div class="row">#{{ c.pk }} <strong>{{ c.plate }}</strong> {{ c.category.code }} · {{ c.created }} <span class="status">{{ c.status }}</span>
+{% if user.role == "admin" and c.status == "Reported" %}
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="resolve"><input type="hidden" name="id" value="{{ c.pk }}"><button name="decision" value="confirm">Confirm · EGP {{ c.category.amount }}</button>
+<button class="light" name="decision" value="dismiss">Dismiss</button></form>{% endif %}</div>
+{% empty %}<p>No violations recorded.</p>{% endfor %}</section>
+{% endif %}
+
+{% if fines %}
+<section><h2>Fines</h2>
+{% for f in fines %}<div class="row">Violation #{{ f.violation_id }} · {{ f.violation.plate }} <strong>EGP {{ f.amount }}</strong>
+<span class="status">{{ f.status }}</span>{{ f.reference|default:"" }}
+{% if user.role == "admin" and f.status == "Unpaid" %}
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+  <input type="hidden" name="action" value="pay"><input type="hidden" name="id" value="{{ f.pk }}"><input name="reference" placeholder="External payment reference" required><button>Mark paid</button></form>
+{% endif %}</div>{% endfor %}</section>
+{% endif %}
+{% if user.role != "officer" %}
+<section><h2>Activity log</h2>
+{% for log in logs %}<div class="row"><small>{{ log.created|date:"d M Y H:i:s" }} · {{ log.actor }}</small>{{ log.detail }}</div>
+{% empty %}No activity yet.{% endfor %}</section>
+{% endif %}
+{% endblock %}

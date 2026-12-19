@@ -1,0 +1,26 @@
+{% extends "parking/base.html" %}
+{% block content %}
+<div class="login">
+  <div class="hero">
+    <p class="eyebrow">Cairo University</p>
+    <h1>Campus parking</h1>
+    <p>Manage permits, check space availability and track gate activity.</p>
+    <svg viewBox="0 0 360 180" aria-hidden="true">
+      <defs>
+        <g id="car"><rect width="38" height="65" rx="10" fill="currentColor"/>
+          <path fill="#183946" d="M5 12 Q19 6 33 12 L30 23 H8 Z M8 44 H30 L33 54 H5Z"/>
+          <path stroke="white" stroke-width="3" d="M6 5h7m12 0h7"/></g>
+      </defs>
+      <path stroke="#759298" fill="none" stroke-width="2" d="M0 86H360M60 86V5M120 86V5M180 86V5M240 86V5M300 86V5"/>
+      <use href="#car" x="11" y="10" color="#8dc9bb"/><use href="#car" x="71" y="10" color="#edf3ea"/>
+      <use href="#car" x="251" y="10" color="#8dc9bb"/><use href="#car" x="311" y="10" color="#edf3ea"/>
+      <path stroke="#d8f789" stroke-width="3" stroke-dasharray="7 6" fill="none" d="M0 137H120Q149 137 149 107V37"/>
+      <path stroke="#d8f789" stroke-width="4" fill="none" d="M137 49L149 34L161 49"/>
+      <use href="#car" transform="translate(90 118) rotate(90)" color="#d8f789"/>
+    </svg>
+  </div>
+  <div><h2>Sign in</h2><p>Use your campus account.</p>
+    <form method="post">{% csrf_token %}{{ form.as_p }}<button>Sign in →</button></form>
+  </div>
+</div>
+{% endblock %}
