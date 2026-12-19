@@ -177,3 +177,123 @@ class ConcurrentGate(Fixtures, TransactionTestCase):
         self.assertEqual(AuditRecord.objects.filter(gate__isnull=False).count(), 2)
         self.assertEqual(self.move("A", "A"), results[0])
         self.assertEqual(self.count(), 1)
+
+
+class PhaseTwoCoverage(Fixtures, TestCase):
+    def test_AT01_login_and_roles(self):
+        self.student.set_password("sample-password")
+        self.student.save()
+        self.assertFalse(self.client.login(username="student", password="wrong"))
+        self.assertTrue(self.client.login(username="student", password="sample-password"))
+        self.assertEqual(self.client.post("/action/", {"action": "change_zone"}).status_code, 403)
+
+    def test_AT03_review_reason(self):
+        self.act(self.student, "register", plate="B")
+        car = Vehicle.objects.get()
+        review = dict(kind="vehicle", id=car.pk, decision="reject")
+        with self.assertRaises(s.RuleError):
+            self.act(self.admin, "review", **review)
+        self.act(self.admin, "review", reason="Unreadable plate", **review)
+        car.refresh_from_db()
+        self.assertEqual((car.status, car.reason), ("Rejected", "Unreadable plate"))
+        self.assertTrue(AuditRecord.objects.filter(actor=self.admin, result="Rejected").exists())
+
+    def test_AT04_second_application(self):
+        car = self.vehicle(self.student, "A")
+        self.act(self.student, "apply", id=car.pk, zone=self.zone.pk)
+        with self.assertRaises(s.RuleError):
+            self.act(self.student, "apply", id=car.pk, zone=self.zone.pk)
+        with self.assertRaises(s.RuleError):
+            self.act(self.student, "archive", id=car.pk)
+        self.assertEqual(Permit.objects.get().status, "Pending")
+
+    def test_AT06_capacity_and_closure(self):
+        self.permit(self.student, "A")
+        self.assertEqual(self.move("entry"), "Allow")
+        with self.assertRaises(s.RuleError):
+            self.act(self.admin, "change_zone", id=self.zone.pk, capacity=0)
+        self.act(self.admin, "change_zone", id=self.zone.pk, capacity=2)
+        self.assertEqual(self.move("exit", direction="Exit"), "Allow")
+        self.assertEqual(self.move("closed"), "Deny")
+
+    def test_AT07_availability(self):
+        self.act(self.admin, "change_zone", id=self.zone.pk, capacity=10, open="on")
+        for plate in ["A", "B", "C"]:
+            self.correction(plate)
+        zone = s.zones().get()
+        self.assertEqual((zone.occupied, zone.available), (3, 7))
+        self.assertGreaterEqual(zone.updated, self.zone.updated)
+        self.client.force_login(self.student)
+        self.assertContains(self.client.get("/"), "Last updated")
+
+    def test_AT08_duration(self):
+        start = timezone.now() + timedelta(hours=2)
+        with self.assertRaises(s.RuleError):
+            self.act(self.staff, "visitor", zone=self.zone.pk, plate="V",
+                     starts=start, ends=start + timedelta(hours=13))
+
+    def test_AT09_tokens(self):
+        start = timezone.now() + timedelta(hours=2)
+        for plate in ("V1", "V2"):
+            self.act(self.staff, "visitor", zone=self.zone.pk, plate=plate,
+                     starts=start, ends=start + timedelta(hours=2))
+            visit = VisitorPass.objects.get(plate=plate)
+            self.assertIsNone(visit.token)
+            self.act(self.admin, "review", kind="visit", id=visit.pk, decision="approve")
+        tokens = set(VisitorPass.objects.values_list("token", flat=True))
+        self.assertNotIn(None, tokens)
+        self.assertEqual(len(tokens), 2)
+        self.client.force_login(self.staff)
+        self.assertContains(self.client.get("/"), str(tokens.pop()))
+
+    def test_AT12_officer_only(self):
+        cat = ViolationCategory.objects.create(code="BAD", amount=30)
+        with self.assertRaises(PermissionDenied):
+            self.act(self.student, "report", plate="A", category=cat.pk)
+        self.act(self.officer, "report", plate="A", category=cat.pk)
+        self.assertEqual(Violation.objects.get().status, "Reported")
+
+    def correction(self, plate):
+        self.act(self.admin, "open_missing_stay", id=self.zone.pk, plate=plate,
+                 owner=self.student.username, incident="INC-" + plate, reason="Gate offline")
+
+    def test_AT14_missing_stay(self):
+        self.correction("A")
+        with self.assertRaises(s.RuleError):
+            self.correction("B")
+        self.assertEqual(self.count(), 1)
+        self.assertEqual(ParkingStay.objects.get().incident, "INC-A")
+        self.assertEqual(AuditRecord.objects.get().action, "Open missing stay")
+        self.assertEqual(self.move("out", direction="Exit"), "Allow")
+        self.assertEqual(self.count(), 0)
+
+    def test_AT15_audit_scope(self):
+        self.permit(self.student, "A")
+        self.assertEqual(self.move("deny", "B"), "Deny")
+        row = s.audit_history(self.security).get()
+        self.assertEqual((row.source, row.action, row.result), ("Gate controller", "Entry", "Deny"))
+        self.assertTrue(s.audit_history(self.admin).filter(action="Review Permit", result="Active").exists())
+        for person in (self.student, self.staff, self.officer):
+            with self.assertRaises(PermissionDenied):
+                s.audit_history(person)
+            self.client.force_login(person)
+            self.assertNotContains(self.client.get("/"), "Activity log")
+
+    def test_AT16_personal_records(self):
+        cat = ViolationCategory.objects.create(code="BAD", amount=50)
+        for person, plate in [(self.student, "AAA"), (self.staff, "BBB")]:
+            self.vehicle(person, plate)
+            self.act(self.officer, "report", plate=plate, category=cat.pk)
+            self.act(self.admin, "resolve", id=Violation.objects.get(plate=plate).pk, decision="confirm")
+        data = s.dashboard(self.student)
+        self.assertEqual(data["vehicles"].get().plate, "AAA")
+        self.assertEqual(data["fines"].get().violation.plate, "AAA")
+
+    def test_AT17_add_category(self):
+        self.act(self.admin, "add_category", code="new", amount="12.50")
+        for code, amount in [("NEW", "20"), ("BAD", "-1")]:
+            with self.assertRaises(s.RuleError):
+                self.act(self.admin, "add_category", code=code, amount=amount)
+        self.assertEqual(ViolationCategory.objects.get().code, "NEW")
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get("/"), "Add category")

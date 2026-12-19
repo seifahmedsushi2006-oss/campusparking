@@ -61,6 +61,7 @@ class GateSecurityOfficer(RoleMixin, User):
 
 
 class Zone(models.Model):
+    updated = models.DateTimeField(auto_now=True)
     name = models.CharField(max_length=80, unique=True)
     capacity = models.PositiveIntegerField()
     occupied = models.PositiveIntegerField(default=0)
@@ -105,6 +106,7 @@ class Permit(models.Model):
 
 
 class VisitorPass(PlateRecord):
+    token = models.UUIDField(unique=True, null=True, editable=False)
     sponsor = models.ForeignKey(User, on_delete=models.PROTECT)
     zone = models.ForeignKey(Zone, on_delete=models.PROTECT)
     starts = models.DateTimeField()
@@ -114,6 +116,8 @@ class VisitorPass(PlateRecord):
 
 
 class ParkingStay(PlateRecord):
+    incident = models.CharField(max_length=60, null=True, unique=True)
+    correction_reason = models.CharField(max_length=200, blank=True)
     zone = models.ForeignKey(Zone, on_delete=models.PROTECT)
     owner = models.ForeignKey(User, on_delete=models.PROTECT)
     entered = models.DateTimeField(default=timezone.now)
@@ -155,6 +159,9 @@ class Fine(models.Model):
 
 
 class AuditRecord(models.Model):
+    source = models.CharField(max_length=30, default="Legacy")
+    action = models.CharField(max_length=50, default="Historical record")
+    result = models.CharField(max_length=30, default="See details")
     actor = models.ForeignKey(User, on_delete=models.PROTECT)
     owner = models.ForeignKey(User, null=True, related_name="history", on_delete=models.PROTECT)
     gate = models.OneToOneField(GateEvent, null=True, on_delete=models.PROTECT)

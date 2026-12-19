@@ -1,5 +1,7 @@
 """All application decisions live here. Callers supply an authenticated user."""
 from datetime import timedelta
+from uuid import uuid4
+import re
 from decimal import Decimal, InvalidOperation
 from secrets import compare_digest
 
@@ -34,8 +36,12 @@ def normalize(value):
     return plate
 
 
-def audit(actor, detail, owner=None, gate=None):
-    AuditRecord.objects.create(actor=actor, owner=owner, gate=gate, detail=detail)
+def audit(actor, action, detail, owner=None, gate=None, result="Success"):
+    AuditRecord.objects.create(
+        actor=actor, owner=owner, gate=gate, detail=detail,
+        source="Gate controller" if gate else "Dashboard",
+        action=action, result=result,
+    )
 
 
 def expire():
@@ -62,7 +68,7 @@ def register(user, data):
     require(vehicles().filter(owner=user).count() < 2, "Two vehicles already registered.")
     require(not vehicles().filter(plate=plate).exists(), "Plate already registered.")
     Vehicle.objects.create(owner=user, plate=plate)
-    audit(user, f"Registered {plate}", user)
+    audit(user, "Register vehicle", f"Registered {plate}", user)
 
 
 def archive(user, data):
@@ -72,7 +78,7 @@ def archive(user, data):
     require(not live_permits().filter(vehicle=car).exists(), "Permit pending or active.")
     car.status = "Archived"
     car.save()
-    audit(user, f"Archived {car.plate}", user)
+    audit(user, "Archive vehicle", f"Archived {car.plate}", user)
 
 
 def apply(user, data):
@@ -81,7 +87,7 @@ def apply(user, data):
     require(not live_permits().filter(vehicle__owner=user).exists(), "Permit pending or active.")
     zone = Zone.objects.get(pk=data["zone"])
     Permit.objects.create(vehicle=car, zone=zone)
-    audit(user, f"Requested permit for {car.plate} in {zone}", user)
+    audit(user, "Apply for permit", f"Requested permit for {car.plate} in {zone}", user)
 
 
 def visitor(user, data):
@@ -100,7 +106,7 @@ def visitor(user, data):
         plate=plate, starts__lt=visit.ends, ends__gt=visit.starts)
     require(not overlap.exists(), "Overlapping visit for this plate.")
     visit.save()
-    audit(user, f"Sponsored {plate} in {zone}", user)
+    audit(user, "Sponsor visitor", f"Sponsored {plate} in {zone}", user)
 
 
 def review(user, data):
@@ -133,8 +139,9 @@ def review(user, data):
         require(owner.is_active and owner.role == "staff" and item.starts > timezone.now(),
                 "Visit must have an active sponsor and a future start.")
         item.status = "Approved"
+        item.token = uuid4()
     item.save()
-    audit(user, f"{model.__name__} #{item.pk} · {plate} · {item.status} {item.reason}", owner)
+    audit(user, f"Review {model.__name__}", f"{model.__name__} #{item.pk} · {plate} · {item.status} {item.reason}", owner, result=item.status)
 
 
 def change_zone(user, data):
@@ -146,7 +153,7 @@ def change_zone(user, data):
     zone.capacity = capacity
     zone.is_open = data.get("open") == "on"
     zone.save()
-    audit(user, f"{zone} capacity/open {before} → {(capacity, zone.is_open)}")
+    audit(user, "Change zone", f"{zone} capacity/open {before} → {(capacity, zone.is_open)}")
 
 
 def correct(user, data):
@@ -157,9 +164,45 @@ def correct(user, data):
     require(0 < len(reason) <= 200, "Give a correction reason.")
     count = stays().filter(zone=zone).count()
     require(count <= zone.capacity, "Raise capacity first.")
-    audit(user, f"Reconciled {zone} from {zone.occupied} to {count} · {reason}")
+    audit(user, "Reconcile zone", f"Reconciled {zone} from {zone.occupied} to {count} · {reason}")
     zone.occupied = count
     zone.save()
+
+
+def open_missing_stay(user, data):
+    """Record an observed car without fabricating an entry from the controller."""
+    authorize(user, "admin")
+    zone = Zone.objects.select_for_update().get(pk=data["id"])
+    plate = normalize(data["plate"])
+    incident = data["incident"].strip().upper()
+    reason = data["reason"].strip()
+    require(0 < len(incident) <= 60 and 0 < len(reason) <= 200, "Incident and reason required.")
+    require(not ParkingStay.objects.filter(incident=incident).exists(), "Incident already used.")
+    require(not stays().filter(plate=plate).exists(), "Plate already parked.")
+    count = stays().filter(zone=zone).count()
+    require(count == zone.occupied, "Reconcile the zone first.")
+    require(count < zone.capacity, "Correction would exceed capacity.")
+    owner = User.objects.get(username=data["owner"].strip(), role__in=["student", "staff"])
+    car = vehicles().filter(plate=plate).first()
+    require(not car or car.owner_id == owner.pk, "Account does not match the vehicle.")
+    stay = ParkingStay.objects.create(
+        plate=plate, owner=owner, zone=zone, incident=incident, correction_reason=reason)
+    zone.occupied += 1
+    zone.save()
+    audit(user, "Open missing stay",
+          f"Stay #{stay.pk} · {plate} · zone #{zone.pk} · {incident} · {reason}", owner)
+
+
+def add_category(user, data):
+    authorize(user, "admin")
+    code = data["code"].strip().upper()
+    require(re.fullmatch(r"[A-Z0-9_]{1,40}", code), "Use letters, digits and underscores.")
+    require(not ViolationCategory.objects.filter(code__iexact=code).exists(), "Duplicate code.")
+    category = ViolationCategory(code=code, amount=Decimal(data["amount"]))
+    category.full_clean()
+    require(category.amount >= 0, "Negative fine.")
+    category.save()
+    audit(user, "Create category", f"{code} · EGP {category.amount}")
 
 
 def catalog(user, data):
@@ -170,7 +213,7 @@ def catalog(user, data):
     category.full_clean()
     require(category.amount >= 0, "Negative fine.")
     category.save()
-    audit(user, f"{category.code} · EGP {category.amount} · active {category.active}")
+    audit(user, "Update category", f"{category.code} · EGP {category.amount} · active {category.active}")
 
 
 def report(user, data):
@@ -181,7 +224,7 @@ def report(user, data):
     car = vehicles().filter(plate=plate).first()
     owner = stay.owner if stay else (car.owner if car else None)
     Violation.objects.create(plate=plate, category=category, officer=user, owner=owner)
-    audit(user, f"Reported {plate} · {category.code}", owner)
+    audit(user, "Report violation", f"Reported {plate} · {category.code}", owner)
 
 
 def resolve(user, data):
@@ -193,7 +236,7 @@ def resolve(user, data):
         Fine.objects.create(violation=case, amount=case.category.amount)
         case.status = "Confirmed"
     case.save()
-    audit(user, f"{case.status} violation #{case.pk} · {case.plate}", case.owner)
+    audit(user, "Resolve violation", f"{case.status} violation #{case.pk} · {case.plate}", case.owner)
 
 
 def pay(user, data):
@@ -204,11 +247,11 @@ def pay(user, data):
             "A unique external payment reference is required.")
     fine.status, fine.reference = "Paid", ref
     fine.save(update_fields=["status", "reference"])
-    audit(user, f"Paid fine #{fine.pk} · {ref}", fine.violation.owner)
+    audit(user, "Record payment", f"Paid fine #{fine.pk} · {ref}", fine.violation.owner)
 
 
 ACTIONS = {fn.__name__: fn for fn in (register, archive, apply, visitor, review,
-                                      change_zone, correct, catalog, report, resolve, pay)}
+                                      change_zone, correct, open_missing_stay, add_category, catalog, report, resolve, pay)}
 
 
 @transaction.atomic
@@ -279,7 +322,7 @@ def gate(user, key, event_id, direction, plate, zone_id):
             decision, reason, owner = workflow(zone, plate, timezone.now())
             event = GateEvent.objects.create(event_id=event_id, direction=direction,
                 plate=plate, zone=zone, decision=decision, reason=reason)
-            audit(user, f"{direction} · {plate} · {zone} · {decision} · {reason} · {event_id}", owner, event)
+            audit(user, direction, f"{direction} · {plate} · {zone} · {decision} · {reason} · {event_id}", owner, event, decision)
             return decision, reason
     except (DatabaseError, ObjectDoesNotExist, KeyError, ValueError, OverflowError):
         return "Deny", "Invalid request or unavailable gate"
@@ -294,27 +337,50 @@ def zones():
     return Zone.objects.annotate(available=F("capacity") - F("occupied")).order_by("name")
 
 
+class AuditPolicy:
+    """Deny by default. Subclasses select only the records their role may read."""
+    def visible(self, records):
+        return records.none()
+
+
+class AdminAudit(AuditPolicy):
+    def visible(self, records):
+        return records
+
+
+class SecurityAudit(AuditPolicy):
+    def visible(self, records):
+        return records.filter(gate__isnull=False)
+
+
+AUDIT_POLICIES = {"admin": AdminAudit(), "security": SecurityAudit()}
+
+
+def audit_history(user, policies=AUDIT_POLICIES):
+    authorize(user, "admin", "security")
+    records = AuditRecord.objects.select_related("actor").order_by("-pk")
+    return policies.get(user.role, AuditPolicy()).visible(records)
+
+
 def dashboard(user):
     authorize(user, *dict(User.ROLES))
     expire()
     context = {"zones": zones()}
-    logs = AuditRecord.objects.select_related("actor").order_by("-pk")
     cases = Violation.objects.select_related("category").order_by("-pk")
     fines = Fine.objects.select_related("violation").order_by("-pk")
     if user.role == "admin":
         context.update(vehicles=Vehicle.objects.select_related("owner").order_by("-pk"),
                        permits=Permit.objects.select_related("vehicle__owner", "zone").order_by("-pk"),
                        visits=VisitorPass.objects.select_related("sponsor", "zone").order_by("-pk"),
-                       categories=ViolationCategory.objects.all(), cases=cases, fines=fines, logs=logs)
+                       categories=ViolationCategory.objects.all(), cases=cases, fines=fines, logs=audit_history(user))
     elif user.role in ("student", "staff"):
         context.update(vehicles=Vehicle.objects.filter(owner=user),
                        permits=Permit.objects.filter(vehicle__owner=user).order_by("-pk"),
-                       cases=cases.filter(owner=user), fines=fines.filter(violation__owner=user),
-                       logs=logs.filter(owner=user))
+                       cases=cases.filter(owner=user), fines=fines.filter(violation__owner=user))
         if user.role == "staff":
             context["visits"] = VisitorPass.objects.filter(sponsor=user)
     elif user.role == "security":
-        context["logs"] = logs.filter(gate__isnull=False)
+        context["logs"] = audit_history(user)
     else:
         context.update(categories=ViolationCategory.objects.filter(active=True),
                        cases=cases.filter(officer=user))

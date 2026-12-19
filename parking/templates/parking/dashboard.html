@@ -9,11 +9,22 @@
 <h2>{{ z }} <span class="status">{% if z.is_open %}Open{% else %}Closed{% endif %}</span></h2>
 <span class="num">{{ z.available }}</span> free of {{ z.capacity }} · {{ z.occupied }} occupied
 <meter min="0" max="{{ z.capacity|default:1 }}" value="{{ z.occupied }}"></meter>
+<p><small>Last updated {{ z.updated|date:"d M Y H:i:s" }} · Cairo</small></p>
 {% if user.role == "admin" %}
 <div class="row"><form method="post" action="{% url 'action' %}">{% csrf_token %}
   <input type="hidden" name="action" value="change_zone"><input type="hidden" name="id" value="{{ z.pk }}">
 <label>Capacity <input type="number" name="capacity" min="{{ z.occupied }}" value="{{ z.capacity }}" required></label>
 <label><input type="checkbox" name="open" {% if z.is_open %}checked{% endif %}> Open</label><button>Save zone</button></form></div>
+<details><summary>Open missing stay</summary>
+<p>For a vehicle already inside. This records a correction and increases occupancy.</p>
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+<input type="hidden" name="action" value="open_missing_stay">
+<input type="hidden" name="id" value="{{ z.pk }}">
+<label>Plate<input name="plate" required></label>
+<label>Owner or sponsor username<input name="owner" required></label>
+<label>Incident reference<input name="incident" maxlength="60" required></label>
+<label>Reason<input name="reason" maxlength="200" required></label>
+<button>Record missing stay</button></form></details>
 <details><summary>Reconcile with active stays</summary>
 <form method="post" action="{% url 'action' %}">{% csrf_token %}
   <input type="hidden" name="action" value="correct"><input type="hidden" name="id" value="{{ z.pk }}"><input name="reason" placeholder="Reason" required><button>Reconcile</button></form></details>
@@ -75,7 +86,8 @@
 {% endif %}
 {% for item in visits %}
 <div class="row"><strong>{{ item.plate }}</strong>{{ item.sponsor }} · {{ item.zone }}
-{{ item.starts }} – {{ item.ends }} <span class="status">{{ item.status }}</span>{{ item.reason }}
+{{ item.starts }} – {{ item.ends }}
+{% if item.token %}<small>Pass token · {{ item.token }}</small>{% endif %} <span class="status">{{ item.status }}</span>{{ item.reason }}
 {% if item.status == "Pending" %}{% if user.role == "admin" %}<form method="post" action="{% url 'action' %}">{% csrf_token %}
   <input type="hidden" name="action" value="review"><input type="hidden" name="id" value="{{ item.pk }}">
   <input type="hidden" name="kind" value="visit">
@@ -88,6 +100,11 @@
 
 {% if user.role == "admin" %}
 <section><h2>Fine catalog</h2>
+<form method="post" action="{% url 'action' %}">{% csrf_token %}
+<input type="hidden" name="action" value="add_category">
+<label>New category code<input name="code" maxlength="40" required></label>
+<label>Amount in EGP<input name="amount" type="number" min="0" step="0.01" required></label>
+<button>Add category</button></form>
 {% for c in categories %}<div class="row">
 <form method="post" action="{% url 'action' %}">{% csrf_token %}
   <input type="hidden" name="action" value="catalog"><input type="hidden" name="id" value="{{ c.pk }}"><strong>{{ c.code }}</strong>
@@ -121,9 +138,9 @@
   <input type="hidden" name="action" value="pay"><input type="hidden" name="id" value="{{ f.pk }}"><input name="reference" placeholder="External payment reference" required><button>Mark paid</button></form>
 {% endif %}</div>{% endfor %}</section>
 {% endif %}
-{% if user.role != "officer" %}
+{% if user.role == "admin" or user.role == "security" %}
 <section><h2>Activity log</h2>
-{% for log in logs %}<div class="row"><small>{{ log.created|date:"d M Y H:i:s" }} · {{ log.actor }}</small>{{ log.detail }}</div>
+{% for log in logs %}<div class="row"><small>{{ log.created|date:"d M Y H:i:s" }} · #{{ log.pk }} · {{ log.source }} · {{ log.actor }}</small><strong>{{ log.action }}</strong><span class="status">{{ log.result }}</span>{{ log.detail }}</div>
 {% empty %}No activity yet.{% endfor %}</section>
 {% endif %}
 {% endblock %}
