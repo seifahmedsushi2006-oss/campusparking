@@ -1,4 +1,4 @@
-"""All application decisions live here. Callers supply an authenticated user."""
+"""Parking rules, account requests and administrative decisions."""
 from datetime import timedelta
 from uuid import uuid4
 import re
@@ -42,6 +42,45 @@ def audit(actor, action, detail, owner=None, gate=None, result="Success"):
         source="Gate controller" if gate else "Dashboard",
         action=action, result=result,
     )
+
+
+SIGNUP_ROLES = (
+    ("student", "Student"),
+    ("staff", "Staff"),
+    ("security", "Gate security officer"),
+)
+
+
+@transaction.atomic
+def request_account(form):
+    """A validated signup is a request, not permission to use the system."""
+    account = form.save(commit=False)
+    require(account.role in dict(SIGNUP_ROLES), "Invalid registration role.")
+    account.is_active = False
+    account.signup_pending = True
+    account.save()
+    audit(account, "Request account", f"{account.username} requested {account.role}",
+          owner=account, result="Pending")
+
+
+def review_account(user, data):
+    """Only the requested role can be activated, regardless of posted role fields."""
+    authorize(user, "admin")
+    account = pending_accounts().select_for_update().get(pk=data["id"])
+    decision = data["decision"]
+    require(decision in ("approve", "reject"), "Unknown account decision.")
+    account.signup_pending = False
+    account.is_active = decision == "approve"
+    account.save(update_fields=["signup_pending", "is_active"])
+    result = "Approved" if account.is_active else "Rejected"
+    audit(user, "Review account", f"{account.username} ({account.role}) {result}",
+          owner=account, result=result)
+
+
+def pending_accounts():
+    return User.objects.filter(signup_pending=True, is_active=False,
+                               is_staff=False, is_superuser=False,
+                               role__in=dict(SIGNUP_ROLES)).order_by("date_joined")
 
 
 def expire():
@@ -250,7 +289,7 @@ def pay(user, data):
     audit(user, "Record payment", f"Paid fine #{fine.pk} · {ref}", fine.violation.owner)
 
 
-ACTIONS = {fn.__name__: fn for fn in (register, archive, apply, visitor, review,
+ACTIONS = {fn.__name__: fn for fn in (review_account, register, archive, apply, visitor, review,
                                       change_zone, correct, open_missing_stay, add_category, catalog, report, resolve, pay)}
 
 
@@ -369,7 +408,8 @@ def dashboard(user):
     cases = Violation.objects.select_related("category").order_by("-pk")
     fines = Fine.objects.select_related("violation").order_by("-pk")
     if user.role == "admin":
-        context.update(vehicles=Vehicle.objects.select_related("owner").order_by("-pk"),
+        context.update(accounts=pending_accounts(),
+                       vehicles=Vehicle.objects.select_related("owner").order_by("-pk"),
                        permits=Permit.objects.select_related("vehicle__owner", "zone").order_by("-pk"),
                        visits=VisitorPass.objects.select_related("sponsor", "zone").order_by("-pk"),
                        categories=ViolationCategory.objects.all(), cases=cases, fines=fines, logs=audit_history(user))

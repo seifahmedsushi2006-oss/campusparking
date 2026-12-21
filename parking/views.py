@@ -2,11 +2,28 @@ from uuid import uuid4
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db import DatabaseError
+from django.db import DatabaseError, IntegrityError
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
 from . import services
+from .forms import SignupForm
+
+
+def signup(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+    form = SignupForm(request.POST if request.method == "POST" else None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            services.request_account(form)
+        except IntegrityError:
+            form.add_error(None, "Could not create this account. Check the username and try again.")
+        else:
+            messages.success(request, "Request submitted. Sign in after the parking administrator approves your account.")
+            return redirect("login")
+    return render(request, "parking/signup.html", {"form": form})
+
 
 
 @login_required

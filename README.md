@@ -32,9 +32,20 @@ The seed command creates missing demo records and preserves existing accounts an
 
 Open [CampusParking](http://127.0.0.1:8088/) and leave the terminal running. Press Ctrl+C to stop. GitHub Pages displays documentation only. The interactive application needs a running Python server.
 
+## Account registration and approval
+
+For an existing checkout, run `.\.venv\Scripts\python.exe manage.py migrate` before restarting Django. Migration 0004 keeps existing users out of the signup queue.
+
+1. Choose **Register** on the login page or open [/register/](http://127.0.0.1:8088/register/).
+2. Enter your name, username and password twice. Request Student, Staff or Gate security officer. Public signup cannot create an administrator or parking officer.
+3. New accounts cannot sign in yet. Sign in as a parking administrator (local demo **admin1** / **pass123**) and check **Account requests**. Verify the identity and requested role against university records outside the app before approving, especially for staff and security.
+4. Select **Approve account** or **Reject**. Sign out and try the new account. Approved users get their requested dashboard. Rejected accounts remain disabled and their usernames stay reserved. A security account still needs the controller key to submit gate movements.
+
+Django handles password checks and hashing through [forms.py](parking/forms.py). The service records the request and review in the audit log. The six tests in `AccountRegistration` cover the three successful role flows, invalid inputs, rejection, permission checks, duplicate names and suspended accounts.
+
 ## Automated testing · Phase 2, Section 10
 
-The bonus requires at least three core acceptance cases. [parking/tests.py](parking/tests.py) covers all 18 case IDs across 22 automated tests using Django's unittest-based TestCase and TransactionTestCase. The suite uses a separate test database and creates its own fixtures. No running server or seeded demo database is required.
+The bonus requires at least three core acceptance cases. [parking/tests.py](parking/tests.py) covers all 18 case IDs across 28 automated tests using Django's unittest-based TestCase and TransactionTestCase. The suite uses a separate test database and creates its own fixtures. No running server or seeded demo database is required.
 
 From the project root, run the full suite in a second terminal.
 
@@ -42,7 +53,7 @@ From the project root, run the full suite in a second terminal.
 .\.venv\Scripts\python.exe manage.py test -v 2
 ```
 
-With the virtual environment activated, the equivalent command is `python manage.py test -v 2`. Look for `Ran 22 tests` and `OK`. The reviewed run passed all 22 tests with no Django system check issues.
+With the virtual environment activated, the equivalent command is `python manage.py test -v 2`. Look for `Ran 28 tests` and `OK`. The reviewed run passed all 28 tests with no Django system check issues.
 
 | Case | Test method | Behavior checked |
 | --- | --- | --- |

@@ -21,6 +21,7 @@
   </div>
   <div><h2>Sign in</h2><p>Use your campus account.</p>
     <form method="post">{% csrf_token %}{{ form.as_p }}<button>Sign in →</button></form>
+    <p class="switch">New to CampusParking? <a href="{% url 'signup' %}">Register</a></p>
   </div>
 </div>
 {% endblock %}

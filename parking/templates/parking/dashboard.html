@@ -3,6 +3,25 @@
 <p class="eyebrow">Cairo University · {{ user.get_role_display }}</p>
 <h1>Parking overview</h1>
 <p>Availability comes from recorded stays. Permits do not reserve spaces.</p>
+{% if user.role == "admin" %}
+<section>
+  <h2>Account requests</h2>
+  <p>Verify the applicant’s identity and requested role with university records before approving access.</p>
+  {% for account in accounts %}
+    <div class="row">
+      <div class="grow"><strong>{{ account.get_full_name }}</strong> ({{ account.username }})<br>
+        <small>Requested {{ account.date_joined|date:"d M Y H:i" }}</small></div>
+      <span class="status">{% if account.role == "security" %}Gate security officer{% else %}{{ account.get_role_display }}{% endif %}</span>
+      <form method="post" action="{% url 'action' %}">{% csrf_token %}
+        <input type="hidden" name="action" value="review_account">
+        <input type="hidden" name="id" value="{{ account.pk }}">
+        <button name="decision" value="approve">Approve account</button>
+        <button class="reject" name="decision" value="reject">Reject</button>
+      </form>
+    </div>
+  {% empty %}<small>No pending requests.</small>{% endfor %}
+</section>
+{% endif %}
 <div class="grid">
 {% for z in zones %}
 <section>

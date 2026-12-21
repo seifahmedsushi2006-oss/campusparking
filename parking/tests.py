@@ -297,3 +297,84 @@ class PhaseTwoCoverage(Fixtures, TestCase):
         self.assertEqual(ViolationCategory.objects.get().code, "NEW")
         self.client.force_login(self.admin)
         self.assertContains(self.client.get("/"), "Add category")
+
+
+class AccountRegistration(Fixtures, TestCase):
+    password = "Roadside!Lake-582"
+
+    def submit(self, role="student", **extra):
+        fields = dict(first_name="Demo", last_name="Applicant", username="newuser",
+                      role=role, password1=self.password, password2=self.password)
+        fields.update(extra)
+        return self.client.post("/register/", fields)
+
+    def decide(self, account, decision):
+        return self.client.post("/action/", dict(action="review_account", id=account.pk,
+                                                 role="admin", decision=decision))
+
+    def approved_flow(self, role):
+        response = self.submit(role, is_active="on", is_staff="on", is_superuser="on")
+        self.assertRedirects(response, "/login/")
+        account = User.objects.get(username="newuser")
+        self.assertTrue(account.signup_pending)
+        self.assertFalse(account.is_active or account.is_staff or account.is_superuser)
+        self.assertTrue(account.check_password(self.password))
+        credentials = dict(username=account.username, password=self.password)
+        self.assertFalse(self.client.login(**credentials))
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get("/"), "Demo Applicant")
+        self.assertRedirects(self.decide(account, "approve"), "/")
+        account.refresh_from_db()
+        self.assertEqual((account.signup_pending, account.is_active, account.role), (False, True, role))
+        self.assertFalse(account.is_superuser or account.is_staff)
+        self.assertEqual(list(AuditRecord.objects.filter(owner=account).order_by("pk")
+                              .values_list("result", flat=True)), ["Pending", "Approved"])
+        self.client.logout()
+        self.assertRedirects(self.client.post("/login/", credentials), "/")
+        self.assertEqual(self.client.get("/gate/").status_code, 200 if role == "security" else 403)
+        self.assertContains(self.client.get("/"), "Sponsor visitor", count=1 if role == "staff" else 0)
+
+    def test_student_approval(self):
+        self.approved_flow("student")
+
+    def test_staff_approval(self):
+        self.approved_flow("staff")
+
+    def test_security_approval(self):
+        self.approved_flow("security")
+
+    def test_forbidden_roles_and_invalid_passwords(self):
+        self.assertContains(self.client.get("/login/"), "/register/")
+        self.assertContains(self.client.get("/register/"), "Gate security officer")
+        for role in ("admin", "officer", "unknown"):
+            self.assertEqual(self.submit(role).status_code, 200)
+        self.assertEqual(self.submit(password2="different").status_code, 200)
+        self.assertEqual(self.submit(password1="123", password2="123").status_code, 200)
+        self.assertFalse(User.objects.filter(username="newuser").exists())
+
+    def test_only_admin_can_review_and_rejection_is_final(self):
+        self.submit("security")
+        account = User.objects.get(username="newuser")
+        for person in (self.student, self.staff, self.security, self.officer):
+            self.client.force_login(person)
+            self.assertNotContains(self.client.get("/"), "Demo Applicant")
+            self.assertEqual(self.decide(account, "approve").status_code, 403)
+        self.client.force_login(self.admin)
+        self.decide(account, "reject")
+        self.decide(account, "approve")
+        account.refresh_from_db()
+        self.assertFalse(account.is_active or account.signup_pending)
+        self.assertNotContains(self.client.get("/"), "Demo Applicant")
+        self.assertTrue(AuditRecord.objects.filter(actor=self.admin, owner=account, result="Rejected").exists())
+
+    def test_duplicates_and_suspended_accounts(self):
+        self.submit()
+        self.assertEqual(self.submit(username="NewUser").status_code, 200)
+        self.assertEqual(User.objects.filter(username__iexact="newuser").count(), 1)
+        self.student.is_active = False
+        self.student.save()
+        self.client.force_login(self.admin)
+        self.decide(self.student, "approve")
+        self.student.refresh_from_db()
+        self.assertFalse(self.student.is_active)
+        self.assertRedirects(self.client.get("/register/"), "/")

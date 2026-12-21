@@ -6,6 +6,8 @@ from django.utils import timezone
 
 class User(AbstractUser):
     ROLES = [(r, r.title()) for r in ("student", "staff", "admin", "officer", "security")]
+    # Inactive accounts may also be suspended. Only new applications enter review.
+    signup_pending = models.BooleanField(default=False)
     role = models.CharField(max_length=10, choices=ROLES, blank=True)
 
 
